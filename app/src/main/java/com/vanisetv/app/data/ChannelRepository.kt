@@ -53,6 +53,9 @@ class ChannelRepository(private val context: Context, private val prefs: Prefs) 
         for (c in fresh) {
             val old = oldByKey[c.key] ?: oldByUrl[c.url]
             c.hidden = old?.hidden ?: c.geoBlocked
+            // Keep the link that last played, if the sources still have it.
+            val w = old?.working
+            if (w != null && c.streams.any { it.url == w }) c.working = w
         }
         save(fresh)
         channels = fresh
@@ -66,6 +69,21 @@ class ChannelRepository(private val context: Context, private val prefs: Prefs) 
     fun setHidden(list: Collection<Channel>, hidden: Boolean) {
         if (list.isEmpty()) return
         list.forEach { it.hidden = hidden }
+        val snapshot = channels
+        ioScope.launch { save(snapshot) }
+    }
+
+    /** Remembers that [url] played for [channel], so it's tried first next time. */
+    fun setWorking(channel: Channel, url: String) = setWorking(mapOf(channel to url))
+
+    /** Same, for several channels with a single save (used by Quick / Full scan). */
+    fun setWorking(links: Map<Channel, String>) {
+        var changed = false
+        for ((ch, url) in links) {
+            val w = if (url == ch.url) null else url
+            if (ch.working != w) { ch.working = w; changed = true }
+        }
+        if (!changed) return
         val snapshot = channels
         ioScope.launch { save(snapshot) }
     }

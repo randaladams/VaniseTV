@@ -237,10 +237,12 @@ class HomeActivity : BaseActivity() {
         dlg.content(getString(R.string.scan_title, seconds.toInt()), getString(R.string.scan_progress, 0, list.size, 0))
         dlg.progress(0, list.size)
         val job = lifecycleScope.launch {
-            val dead = StreamChecker.findDead(list, seconds) { checked, deadSoFar ->
+            val result = StreamChecker.findDead(list, seconds) { checked, deadSoFar ->
                 dlg.setBody(getString(R.string.scan_progress, checked, list.size, deadSoFar))
                 dlg.progress(checked, list.size)
             }
+            val dead = result.dead
+            app.repo.setWorking(result.working)
             app.repo.setHidden(dead, true)
             dlg.onBack = null
             if (dead.isEmpty()) {
@@ -273,7 +275,7 @@ class HomeActivity : BaseActivity() {
                         val r = app.repo.refresh()
                         val m = r.merged
                         dlg.content(getString(R.string.refresh_done_title), getString(R.string.refresh_done,
-                            m.channels.size, m.fromSource1, m.newFromSource2, m.duplicates, m.skippedYoutube, r.hidden))
+                            m.channels.size, m.fromSource1, m.newFromSource2, m.duplicates, m.skippedYoutube, r.hidden, m.backupsAdded))
                     } catch (e: ChannelRepository.SourceException) {
                         dlg.content(getString(R.string.refresh_channels),
                             if (e.source > 0) getString(R.string.refresh_failed_source, e.source) else getString(R.string.refresh_failed))

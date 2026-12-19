@@ -62,39 +62,54 @@ object Sources {
         val newFromSource2: Int,
         val duplicates: Int,
         val skippedYoutube: Int,
+        /** Duplicates whose different link was kept as a backup for the earlier channel. */
+        val backupsAdded: Int = 0,
     )
 
     /**
      * Combines the sources in order. A later channel is a duplicate when its stream URL or
      * its name (ignoring accents, capitals, spaces and punctuation) was already seen; the
-     * earlier copy is kept. Each channel is marked with the source number it came from.
+     * earlier copy is kept. A name duplicate with a new link isn't thrown away: its link
+     * becomes a backup of the earlier channel, which the player tries when the first link
+     * fails. Each channel is marked with the source number it came from.
      */
     fun merge(sources: List<Fetched?>): Merged {
         val out = ArrayList<Channel>()
         val urls = HashSet<String>()
-        val names = HashSet<String>()
+        val byName = HashMap<String, Channel>()
         val counts = IntArray(sources.size)
         var dups = 0
+        var backups = 0
         var youtube = 0
         sources.forEachIndexed { i, f ->
             if (f == null) return@forEachIndexed
             youtube += f.skippedYoutube
             val firstUrls = HashSet<String>()
-            val firstNames = HashSet<String>()
+            val firstNames = HashMap<String, Channel>()
             for (c in f.channels) {
                 val n = normalize(c.name)
-                if (urls.contains(c.url) || names.contains(n)) { dups++; continue }
+                if (urls.contains(c.url)) { dups++; continue }
+                val earlier = byName[n]
+                if (earlier != null) {
+                    dups++
+                    if (earlier.streams.none { it.url == c.url }) {
+                        earlier.backups = earlier.backups + Stream(c.url, c.userAgent, c.referrer)
+                        backups++
+                    }
+                    firstUrls += c.url
+                    continue
+                }
                 c.source = i + 1
                 out += c
                 counts[i]++
                 firstUrls += c.url
-                firstNames += n
+                firstNames.putIfAbsent(n, c)
             }
             // Duplicates are only checked against earlier sources, not within a source.
             urls += firstUrls
-            names += firstNames
+            firstNames.forEach { (k, v) -> byName.putIfAbsent(k, v) }
         }
-        return Merged(out, counts.getOrElse(0) { 0 }, counts.getOrElse(1) { 0 }, dups, youtube)
+        return Merged(out, counts.getOrElse(0) { 0 }, counts.getOrElse(1) { 0 }, dups, youtube, backups)
     }
 
     fun normalize(name: String): String =

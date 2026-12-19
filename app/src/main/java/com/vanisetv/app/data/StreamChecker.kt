@@ -16,22 +16,26 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Quick scan / Full scan: checks whether each channel's stream answers.
- * A channel counts as dead when it doesn't answer within [timeoutSeconds] or answers with an
- * error (4xx/5xx). Only the response headers are read; the stream itself isn't downloaded.
+ * A link counts as dead when it doesn't answer within [timeoutSeconds] or answers with an
+ * error (4xx/5xx). A channel is dead only when all its links (backups included) are dead.
+ * Only the response headers are read; the stream itself isn't downloaded.
  */
 object StreamChecker {
     const val PARALLEL = 8
     private val PLAYER_UA = "VaniseTV (Linux;Android ${Build.VERSION.RELEASE}) AndroidXMedia3/1.4.1"
 
+    /** [dead] in list order; [working] is the link that answered for each live channel. */
+    data class Result(val dead: List<Channel>, val working: Map<Channel, String>)
+
     /**
-     * Returns the dead channels, in list order. [onProgress] is called on the main thread with
-     * (checked so far, dead so far). Cancel the calling coroutine to stop early.
+     * Returns the dead channels, in list order, and the working link of the others.
+     * [onProgress] is called on the main thread with (checked so far, dead so far). Cancel the calling coroutine to stop early.
      */
     suspend fun findDead(
         channels: List<Channel>,
         timeoutSeconds: Long,
         onProgress: (checked: Int, dead: Int) -> Unit,
-    ): List<Channel> = coroutineScope {
+    ): Result = coroutineScope {
         val client = OkHttpClient.Builder()
             .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
             .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
@@ -45,22 +49,24 @@ object StreamChecker {
         val results = channels.map { ch ->
             async(Dispatchers.IO) {
                 gate.withPermit {
-                    val alive = runInterruptible { isAlive(client, ch) }
-                    if (!alive) deadCount.incrementAndGet()
+                    val link = runInterruptible { ch.streams.firstOrNull { isAlive(client, it) }?.url }
+                    if (link == null) deadCount.incrementAndGet()
                     val n = checked.incrementAndGet()
                     withContext(Dispatchers.Main) { onProgress(n, deadCount.get()) }
-                    ch to alive
+                    ch to link
                 }
             }
         }.awaitAll()
         client.dispatcher.executorService.shutdown()
-        results.filter { !it.second }.map { it.first }
+        val working = LinkedHashMap<Channel, String>()
+        results.forEach { (ch, link) -> if (link != null) working[ch] = link }
+        Result(results.filter { it.second == null }.map { it.first }, working)
     }
 
-    private fun isAlive(client: OkHttpClient, ch: Channel): Boolean = try {
-        val req = Request.Builder().url(ch.url)
-            .header("User-Agent", ch.userAgent ?: PLAYER_UA)
-            .apply { ch.referrer?.let { header("Referer", it) } }
+    private fun isAlive(client: OkHttpClient, s: Stream): Boolean = try {
+        val req = Request.Builder().url(s.url)
+            .header("User-Agent", s.userAgent ?: PLAYER_UA)
+            .apply { s.referrer?.let { header("Referer", it) } }
             .get().build()
         client.newCall(req).execute().use { it.isSuccessful }
     } catch (e: Exception) {

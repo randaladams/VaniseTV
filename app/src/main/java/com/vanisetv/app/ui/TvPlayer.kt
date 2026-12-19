@@ -22,6 +22,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.vanisetv.app.App
 import com.vanisetv.app.data.Channel
+import com.vanisetv.app.data.Stream
 
 /**
  * One ExoPlayer for the whole Live TV screen, with protection against fast channel changes:
@@ -29,8 +30,10 @@ import com.vanisetv.app.data.Channel
  *  - a channel request only starts after the remote has been still for [SETTLE_MS];
  *    later requests replace earlier ones, so only the last channel loads;
  *  - the previous stream is fully stopped before anything new starts;
- *  - a stream that errors or buffers for more than [STALL_MS] is retried once, then reported
- *    as unavailable instead of leaving a frozen picture.
+ *  - a stream that errors or buffers for more than [STALL_MS] moves on to the channel's next
+ *    link (backups from the other source); a channel with one link is retried once. When no
+ *    link plays, the channel is reported as unavailable instead of leaving a frozen picture;
+ *  - the link that plays is remembered, so it's tried first next time.
  */
 @OptIn(UnstableApi::class)
 class TvPlayer(
@@ -58,6 +61,9 @@ class TvPlayer(
     val isActive: Boolean get() = current != null || pending != null
 
     private var retried = false
+    /** The current channel's links, in the order they're tried, and the one loaded now. */
+    private var links: List<Stream> = emptyList()
+    private var linkIndex = 0
     private var playingSince = 0L
     private var watchedMs = 0L
 
@@ -156,7 +162,9 @@ class TvPlayer(
         applyPreferences(p)
         current = channel
         retried = false
-        p.setMediaSource(buildSource(channel))
+        links = channel.streams
+        linkIndex = 0
+        p.setMediaSource(buildSource(links[0]))
         p.prepare()
         p.playWhenReady = true
         armWatchdog()
@@ -170,16 +178,16 @@ class TvPlayer(
         current = null
     }
 
-    private fun buildSource(channel: Channel) = DefaultMediaSourceFactory(
+    private fun buildSource(link: Stream) = DefaultMediaSourceFactory(
         DefaultHttpDataSource.Factory()
-            .setUserAgent(channel.userAgent ?: Util.getUserAgent(context, "VaniseTV"))
+            .setUserAgent(link.userAgent ?: Util.getUserAgent(context, "VaniseTV"))
             .setConnectTimeoutMs(10_000)
             .setReadTimeoutMs(15_000)
             .setAllowCrossProtocolRedirects(true)
-            .apply { channel.referrer?.let { setDefaultRequestProperties(mapOf("Referer" to it)) } }
+            .apply { link.referrer?.let { setDefaultRequestProperties(mapOf("Referer" to it)) } }
     ).createMediaSource(
-        MediaItem.Builder().setUri(channel.url).apply {
-            if (channel.url.contains(".m3u8", ignoreCase = true)) setMimeType(MimeTypes.APPLICATION_M3U8)
+        MediaItem.Builder().setUri(link.url).apply {
+            if (link.url.contains(".m3u8", ignoreCase = true)) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()
     )
 
@@ -187,7 +195,11 @@ class TvPlayer(
         override fun onPlaybackStateChanged(state: Int) {
             val ch = current ?: return
             when (state) {
-                Player.STATE_READY -> { handler.removeCallbacks(watchdog); callback.onPlaying(ch) }
+                Player.STATE_READY -> {
+                    handler.removeCallbacks(watchdog)
+                    links.getOrNull(linkIndex)?.let { App.instance.repo.setWorking(ch, it.url) }
+                    callback.onPlaying(ch)
+                }
                 Player.STATE_BUFFERING -> armWatchdog()
                 else -> Unit
             }
@@ -217,9 +229,10 @@ class TvPlayer(
     }
 
     private val retryRunnable = Runnable {
-        val ch = current ?: return@Runnable
+        if (current == null) return@Runnable
         val p = player ?: return@Runnable
-        p.setMediaSource(buildSource(ch))
+        val link = links.getOrNull(linkIndex) ?: return@Runnable
+        p.setMediaSource(buildSource(link))
         p.prepare()
         p.playWhenReady = true
         armWatchdog()
@@ -228,7 +241,12 @@ class TvPlayer(
     private fun retryOrFail() {
         val ch = current ?: return
         handler.removeCallbacks(watchdog)
-        if (!retried) {
+        if (linkIndex + 1 < links.size) {
+            // Next link (usually the other source's copy); a different server, so no long wait.
+            linkIndex++
+            player?.stop()
+            handler.postDelayed(retryRunnable, 300)
+        } else if (!retried && links.size == 1) {
             retried = true
             player?.stop()
             handler.postDelayed(retryRunnable, 2_000)

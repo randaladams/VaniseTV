@@ -1,5 +1,8 @@
 package com.vanisetv.app.data
 
+/** One playable link for a channel, with the headers it needs. */
+data class Stream(val url: String, val userAgent: String?, val referrer: String?)
+
 /**
  * One entry of the local channels.m3u file.
  *
@@ -23,7 +26,23 @@ data class Channel(
     var hidden: Boolean,
     /** 1 or 2: which channel source (Settings › Channel sources) this entry came from. */
     var source: Int = 1,
+    /**
+     * Other links for the same channel, found in a later source under the same name.
+     * The player tries them when [url] fails (CNN Brasil: List 1's link died, List 2's works).
+     */
+    var backups: List<Stream> = emptyList(),
+    /** The link that last played, tried first next time. Null means [url]. */
+    var working: String? = null,
 ) {
+    /** Every link, the one that last worked first. */
+    val streams: List<Stream>
+        get() {
+            val all = listOf(Stream(url, userAgent, referrer)) + backups
+            val w = working ?: return all
+            val i = all.indexOfFirst { it.url == w }
+            return if (i <= 0) all else listOf(all[i]) + all.filterIndexed { j, _ -> j != i }
+        }
+
     /** Stable identity across refreshes (stream URLs change more often than ids and names). */
     val key: String get() = "$tvgId|$name"
 

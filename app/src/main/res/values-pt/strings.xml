@@ -21,7 +21,7 @@
     <string name="refresh_body">Isto baixa as duas fontes de canais, combina sem duplicados e substitui a cópia local. Os canais ocultos continuam ocultos se ainda estiverem na nova lista.</string>
     <string name="refresh_now">Atualizar agora</string>
     <string name="refresh_done_title">Lista de canais atualizada</string>
-    <string name="refresh_done">%1$d canais: %2$d da Fonte 1 e %3$d novos da Fonte 2. %4$d duplicados e %5$d só do YouTube foram ignorados. %6$d canais estão ocultos.</string>
+    <string name="refresh_done">%1$d canais: %2$d da Fonte 1 e %3$d novos da Fonte 2. %4$d duplicados foram unidos (%7$d deram um link reserva) e %5$d só do YouTube foram ignorados. %6$d canais estão ocultos.</string>
     <string name="refresh_failed">O download falhou, então a lista atual foi mantida.</string>
     <string name="all_channels">Todos os canais</string>
     <string name="press_ok">Cima / Baixo mostra o canal. OK abre em tela cheia. ⏪ ⏩ pula por letra.</string>
